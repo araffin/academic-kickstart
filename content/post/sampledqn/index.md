@@ -143,7 +143,7 @@ def select_action(observation, ...) -> np.ndarray:
   # by sampling different candidates
   best_action = find_best_action(observation, q_net, ...)
   # Sample some noise from a Gaussian distribution
-  noise = np.random.normal(noise_mean, noise_std)
+  noise = np.random.normal(noise_mean, noise_std, size=(action_dim,))
   # Clip to action space limits
   return np.clip(best_action + noise, action_low, action_high)
 ```
@@ -274,7 +274,7 @@ For reference, the "twin" critics introduced in TD3 are meant to reduce the over
   An animation of the overestimation and extrapolation error and how TD3 tries to reduce it.
 </p>
 
-Because it is both simple and has been shown to have a great impact on performance (it is currently used by all successors of SAC/TD3), I included it in my SampleDQN implementation.
+Because it is both simple and has been shown to have a great impact on performance (it is currently used by SAC/TD3 and their successors), I included it in my SampleDQN implementation.
 
 ## Noisy Cross Entropy Method (CEM)
 
@@ -435,7 +435,7 @@ As a first intuition about the gap, the same CEM algorithm was benchmarked on a 
 [^qt-opt]: [QT-Opt](https://arxiv.org/abs/1806.10293)
 [^qt-opt-successors]: TBA
 [^n-word]: And it would have been rejected for "lack of novelty" despite the insights it could provide.
-[^sbx]: Well know, you have an implementation in [SBX](https://github.com/araffin/sbx)
+[^sbx]: Well now, you have an implementation in [SBX](https://github.com/araffin/sbx)
 [^litterature]: if you know any prior study that fills that gap, feel free to reach out!
 [^offlineRL]: As mentioned in the updated slide (2026) of Levine's course, this is a technique often used in offline RL, but understudied in oneline RL:
 <a href="https://youtu.be/lQaVa53pS-Q?si=oKfJxm3F42EbSr7W&t=4283">
