@@ -4,15 +4,15 @@ title: "SampleDQN: The Missing RL Algorithm for Continuous Actions"
 date: 2026-10-14
 ---
 
-When I was writing my [RL103 blog post](../rl103) on how to start from the Deep Q-Network (DQN) algorithm and extend it little by little to arrive to the Soft-Actor Critic (SAC) algorithm, I realized that a simple intermediate algorithm was always mentioned but never properly studied.
-An algorithm that naively sample DQN's $Q$-value to find its maximum.
+When I was writing my [RL103 blog post](../rl103) on how to start from the Deep Q-Network (DQN) algorithm and extend it little by little to arrive at the Soft Actor-Critic (SAC) algorithm, I realized that a simple intermediate algorithm was always mentioned but never properly studied.
+An algorithm that naively samples DQN's $Q$-value to find its maximum.
 This blog post is meant to fill this gap and see how far we can go with that simple algorithm.
 
 Spoiler alert: with this very simple algorithm, you can go much further than I thought!
 
 ## Extending DQN to Continuous Actions: Again?
 
-When going from the Deep Q-Network (DQN) algorithm to the Soft-Actor Critic (SAC) algorithm, one of the first step is to extend DQN to continuous actions.
+When going from the Deep Q-Network (DQN) algorithm to the Soft Actor-Critic (SAC) algorithm, one of the first steps is to extend DQN to continuous actions.
 
 At the core of [DQN (see RL102 blog post)](../rl102), the goal is to find the action $a^\star$ that maximizes the current estimated $Q$-value, for a given state $s$.
 In the case of discrete actions, this is easy: just enumerate all possible actions $a_i$ and select $a^\star = \mathop{\text{argmax}}_{a_i \in \mathcal{A}}{\ Q\_{\theta}(s, a)}$.
@@ -22,18 +22,18 @@ DQN even does that in one forward pass.
 For continuous actions, it becomes tricky because there is an infinite number of actions!
 However, that doesn't mean we cannot deal with continuous actions.
 
-In my [RL103 blog post](../rl103), I mention one alternative (restrict $Q$-value function approximator) before presenting the most popular solution (DDPG), which is to train a second network $\pi_{\phi}$ that approximates the maximum.
+In my [RL103 blog post](../rl103), I mention one alternative (restrict the $Q$-value function approximator) before presenting the most popular solution (DDPG), which is to train a second network $\pi_{\phi}$ that approximates the maximum.
 I also left a small note mentioning a third alternative, "à la QT-Opt"[^qt-opt]: just sample the $Q$-value.
 <!--Another alternative is to discretize but that's more taking the problem the other way around-->
 <!--Note: in offline RL, some random sampling done and also used in model based RL -->
 
-But, as many resources, including Sergey Levine's tutorial (see below), nothing additional is said about this solution.
+In many resources, including Sergey Levine's tutorial (see below), nothing additional is said about this solution.
 
 <a href="https://youtu.be/Q-Qwjz8Zmh0?si=mHDiR4PJnLbDPiez&t=120">
   <img style="box-shadow: 0 10px 16px 0 rgba(0,0,0,0.2),0 6px 20px 0 rgba(0,0,0,0.19);" src="./img/cs_185_2.png"/>
 </a>
 <p style="font-size: 14pt; text-align:center;">Screenshot from
-  Sergey Levine 2018 lecture (CS 185/285 Deep Reinforcement Learning, Decision Making, and Control)
+  Sergey Levine's 2018 lecture (CS 185/285 Deep Reinforcement Learning, Decision Making, and Control)
 </p>
 
 <!--screenshot from sergey levine lecture
@@ -42,23 +42,23 @@ Video: https://www.youtube.com/watch?v=Q-Qwjz8Zmh0 (https://youtu.be/Q-Qwjz8Zmh0
 2026: https://youtu.be/lQaVa53pS-Q?si=oKfJxm3F42EbSr7W&t=4283 (1:11:21)
 Slides: https://rail.eecs.berkeley.edu/deeprlcourse/static/slides/lec-8.pdf-->
 
-After looking for papers that explore, compare, benchmark this alternative, I only found related ideas[^qt-opt-successors] but not a clear study of this simple extension.
+After looking for papers that explore, compare, or benchmark this alternative, I only found related ideas[^qt-opt-successors] but not a clear study of this simple extension.
 Even QT-Opt only presents a specialized version and no benchmark against alternatives.
-This also translates in the fact that no reference implementation can be found in major RL libraries[^sbx].
+This also translates into the fact that no reference implementation can be found in major RL libraries[^sbx].
 
-That's why I decided to start investigating this family of algorithms I call SampleDQN, to see how it compares to the widely studied algorithms like DDPG, SAC or TD3.
+That's why I decided to start investigating this family of algorithms I call SampleDQN, to see how it compares to widely studied algorithms like DDPG, SAC or TD3.
 
 ## An Impractical Useless Algorithm?
 
-Before I started, I had some hypothesis of why it does not appear in any benchmark/paper:
-- the idea is very simple and of course not novel (and therefore would be less flashy[^n-word])
+Before I started, I had some hypotheses about why it does not appear in any benchmark/paper:
+- the idea is very simple and of course not novel (and therefore less flashy[^n-word])
 - sampling the $Q$-value might not scale with the dimension of the action space (making the algorithm extremely slow)
-- sampling the $Q$-value might be inneficient (need to sample many candidates to find the correct maximum)
+- sampling the $Q$-value might be inefficient (need to sample many candidates to find the correct maximum)
 
-Unfortunately, because I couldn't find any prior study[^litterature], I didn't have quantitative results to answer those hypothesis.
+Unfortunately, because I couldn't find any prior study[^litterature], I didn't have quantitative results to answer those hypotheses.
 
 However, the simplicity is appealing, and the sampling mechanism could be combined with what SAC/TD3 are using.
-That would also be refreshing to have a working algorithm without [37 implementation details](https://iclr-blog-track.github.io/2022/03/25/ppo-implementation-details/) (yes, I'm looking at you PPO ;)).
+It would also be refreshing to have a working algorithm without [37 implementation details](https://iclr-blog-track.github.io/2022/03/25/ppo-implementation-details/) (yes, I'm looking at you PPO ;)).
 
 <!--It would also allow to optimize multimodal value-->
 
@@ -67,8 +67,8 @@ That would also be refreshing to have a working algorithm without [37 implementa
 First, let's review DQN's internals, and see how to extend them to continuous actions.
 
 We are interested in two main components:
-1. The exploration mechanism: how to select actions during exploraiton to collect new data?
-2. The update mechanism: how to find the maximum of the $Q$-network to perform the gradient update? (the TD backup $Q^{i+1}(s_t, a_t) = r_t + \gamma \cdot max_{a'} Q^{i}(s_{t+1}, a')$)
+1. The exploration mechanism: how to select actions during exploration to collect new data?
+2. The update mechanism: how to find the maximum of the $Q$-network to perform the gradient update? (the TD backup $Q^{i+1}(s_t, a_t) = r_t + \gamma \cdot \max_{a'} Q^{i}(s_{t+1}, a')$)
 
 ### $Q$-network
 
@@ -79,11 +79,11 @@ We are interested in two main components:
 
 
 The first thing to change is the $Q$-network itself.
-Instead of having only one input ``q_net(state)`` and outputting all possible actions (`q_value = q_net(state)[0]` for the first action for instance), it should now take directly the continuous action that is evaluated as input: ``q_value = q_net(state, action)``:
+Instead of having only one input ``q_net(state)`` and outputting a $Q$-value for each possible action (`q_value = q_net(state)[0]` for the first action for instance), it should now take directly the continuous action that is evaluated as input: ``q_value = q_net(state, action)``:
 
 <img style="width:60%" src="./img/q_net_sac.svg"/>
 <p style="font-size: 14pt; text-align:center;">
-  $Q$-network for continuous actions (ex: used in the SAC algorithm)
+  $Q$-network for continuous actions (e.g. used in the SAC algorithm)
 </p>
 
 ### Exploration
@@ -91,8 +91,8 @@ Instead of having only one input ``q_net(state)`` and outputting all possible ac
 <img style="width:60%" src="../rl102/img/epsilon_greedy.svg"/>
 
 
-During exploration, [DQN](https://github.com/araffin/rlss23-dqn-tutorial) follow an $\epsilon$-greedy exploration strategy.
-It selects the action with the highest $Q$-value most of the time or sample a random action with probability $\epsilon$:
+During exploration, [DQN](https://github.com/araffin/rlss23-dqn-tutorial) follows an $\epsilon$-greedy exploration strategy.
+It selects the action with the highest $Q$-value most of the time or samples a random action with probability $\epsilon$:
 
 ```python
 def select_action(observation, ...) -> int:
@@ -126,7 +126,7 @@ def find_best_action(observation, ...) -> np.ndarray:
   return best_action
 ```
 
-Note: the current algorithm is very simple but also very inneficient! I'll show later (or in the appendix) how to have an optimized version of it using Jax and vectorization.
+Note: the current algorithm is very simple but also very inefficient! I'll show later (or in the appendix) how to have an optimized version of it using Jax and vectorization.
 
 You can see below an animation of this approximation. As the number of sampled actions grows ($N \to \infty$), the approximation $\hat{q}_\text{max}$ gets closer and closer to the true maximum:
 
@@ -170,102 +170,102 @@ def collect_data(...) -> None:
 
 <!--same same but with target net, can re-use the `find_best_q_value()` from before.-->
 
-As a reminder, here is DQN gradient update step.
-After sampling from the replay buffer a minibatch, we compute the next best $Q$-value using the target network, create the TD-0 target ($r_t + \gamma \cdot max_{a'} Q_{\text{target}}(s_{t+1}, a')$) and finally compute the regression loss:
+As a reminder, here is the DQN gradient update step.
+After sampling from the replay buffer a minibatch, we compute the next best $Q$-value using the target network, create the TD-0 target ($r_t + \gamma \cdot \max_{a'} Q_{\text{target}}(s_{t+1}, a')$) and finally compute the regression loss:
 
 
 ```python
 def gradient_step(...) -> None:
-  ...
-  # Sample a minibatch from the replay buffer
-  replay_data = replay_buffer.sample(batch_size)
-  with th.no_grad():
-      # Compute the next Q-values using the target network
-      next_q_values = q_net_target(replay_data.next_observations)
-      # Follow greedy policy: use the one with the highest value
-      next_q_values, _ = next_q_values.max(dim=1)
-      # 1-step TD target
-      should_bootstrap = (1 - replay_data.terminateds)
-      target_q_values = replay_data.rewards + should_bootstrap  * gamma * next_q_values
-  
-  # Get current Q-values estimates
-  current_q_values = q_net(replay_data.observations)
-  # Retrieve the q-values for the actions from the replay buffer
-  current_q_values = th.gather(current_q_values, dim=1, index=replay_data.actions.long())
-  # Compute regression loss
-  loss = ((current_q_values - target_q_values)**2).mean()
-  ...
+    ...
+    # Sample a minibatch from the replay buffer
+    replay_data = replay_buffer.sample(batch_size)
+    with th.no_grad():
+        # Compute the next Q-values using the target network
+        next_q_values = q_net_target(replay_data.next_observations)
+        # Follow greedy policy: use the one with the highest value
+        next_q_values, _ = next_q_values.max(dim=1)
+        # 1-step TD target
+        should_bootstrap = (1 - replay_data.terminateds)
+        target_q_values = replay_data.rewards + should_bootstrap  * gamma * next_q_values
+
+    # Get current Q-value estimates
+    current_q_values = q_net(replay_data.observations)
+    # Retrieve the q-values for the actions from the replay buffer
+    current_q_values = th.gather(current_q_values, dim=1, index=replay_data.actions.long())
+    # Compute regression loss
+    loss = ((current_q_values - target_q_values)**2).mean()
+    ...
 ```
 
 <!--With SampleDQN:
 
 ```python
 def gradient_step(...) -> None:
-  ...
-  # Sample a minibatch from the replay buffer
-  replay_data = replay_buffer.sample(batch_size)
-  with th.no_grad():
-      # Compute the next Q-values using the target network
-      # Find the next target q-value with the highest value (max q(s_{t+1}, a'))
-      next_best_actions = find_best_action(replay_data.next_observations, q_net_target, ...)
-      next_q_values = q_net_target(replay_data.next_observations, next_best_actions)
-      # 1-step TD target
-      should_bootstrap = (1 - replay_data.terminateds)
-      target_q_values = replay_data.rewards + should_bootstrap  * gamma * next_q_values
-  
-  # Get current Q-values estimates
-  current_q_values = q_net(replay_data.observations, replay_data.actions)
-  # Compute regression loss
-  loss = ((current_q_values - target_q_values)**2).mean()
-  ...
+    ...
+    # Sample a minibatch from the replay buffer
+    replay_data = replay_buffer.sample(batch_size)
+    with th.no_grad():
+        # Compute the next Q-values using the target network
+        # Find the next target q-value with the highest value (max q(s_{t+1}, a'))
+        next_best_actions = find_best_action(replay_data.next_observations, q_net_target, ...)
+        next_q_values = q_net_target(replay_data.next_observations, next_best_actions)
+        # 1-step TD target
+        should_bootstrap = (1 - replay_data.terminateds)
+        target_q_values = replay_data.rewards + should_bootstrap  * gamma * next_q_values
+
+    # Get current Q-value estimates
+    current_q_values = q_net(replay_data.observations, replay_data.actions)
+    # Compute regression loss
+    loss = ((current_q_values - target_q_values)**2).mean()
+    ...
 ```-->
 
 To adapt DQN's gradient update for SampleDQN, the process is similar to what we did for the exploration part.
-We replace the maximum over the actions by a `find_best_q_value()` (or equivalent `find_best_action()`) and use it on the target $Q$-network this time.
+We replace the maximum over the actions with a `find_best_q_value()` (or equivalent `find_best_action()`) and use it on the target $Q$-network this time.
 
 Here's the diff between the two `gradient_step` implementations, highlighting what changes from DQN to SampleDQN:
 
 ```diff
  def gradient_step(...) -> None:
-   ...
-   # Sample a minibatch from the replay buffer
-   replay_data = replay_buffer.sample(batch_size)
-   with th.no_grad():
-       # Compute the next Q-values using the target network
--      # Follow greedy policy: use the one with the highest value
--      next_q_values = q_net_target(replay_data.next_observations)
--      next_q_values, _ = next_q_values.max(dim=1)
-+      # Find the next target q-value with the highest value (max q(s_{t+1}, a'))
-+      next_best_actions = find_best_action(replay_data.next_observations, q_net_target, ...)
-+      next_q_values = q_net_target(replay_data.next_observations, next_best_actions)
-       # 1-step TD target
-       should_bootstrap = (1 - replay_data.terminateds)
-       target_q_values = replay_data.rewards + should_bootstrap  * gamma * next_q_values
-   
-   # Get current Q-values estimates
--  current_q_values = q_net(replay_data.observations)
--  # Retrieve the q-values for the actions from the replay buffer
--  current_q_values = th.gather(current_q_values, dim=1, index=replay_data.actions.long())
-+  current_q_values = q_net(replay_data.observations, replay_data.actions)
-   # Compute regression loss
-   loss = ((current_q_values - target_q_values)**2).mean()
-   ...
+     ...
+     # Sample a minibatch from the replay buffer
+     replay_data = replay_buffer.sample(batch_size)
+     with th.no_grad():
+         # Compute the next Q-values using the target network
+-        # Follow greedy policy: use the one with the highest value
+-        next_q_values = q_net_target(replay_data.next_observations)
+-        next_q_values, _ = next_q_values.max(dim=1)
++        # Find the next target q-value with the highest value (max q(s_{t+1}, a'))
++        next_best_actions = find_best_action(replay_data.next_observations, q_net_target, ...)
++        next_q_values = q_net_target(replay_data.next_observations, next_best_actions)
+         # 1-step TD target
+         should_bootstrap = (1 - replay_data.terminateds)
+         target_q_values = replay_data.rewards + should_bootstrap  * gamma * next_q_values
+ 
+     # Get current Q-value estimates
+-    current_q_values = q_net(replay_data.observations)
+-    # Retrieve the q-values for the actions from the replay buffer
+-    current_q_values = th.gather(current_q_values, dim=1, index=replay_data.actions.long())
++    current_q_values = q_net(replay_data.observations, replay_data.actions)
+     # Compute regression loss
+     loss = ((current_q_values - target_q_values)**2).mean()
+     ...
 ```
 
-Note: `find_best_action(...)` and computing `next_q_values` can be combined in a single `find_max_target_q(...)` step for efficiency
+Note: `find_best_action(...)` and computing `next_q_values` can be combined in a single `find_max_target_q(...)` step for efficiency.
 
-And... that's all is needed to extend DQN to continuous actions.
+And... that's all that is needed to extend DQN to continuous actions.
 
 ## Hyperparameters
 
-The main new hyperparameters/design choices introduces by this extension are:
+The main new hyperparameters/design choices introduced by this extension are:
 - What sampling function to use during exploration/gradient update: uniform sampling, cross-entropy method, ...?
 - How many candidates to sample during exploration/update? The more we sample, the closer to the true maximum but also the slower the runtime.
 - What type of action noise and its magnitude: Gaussian, Ornstein–Uhlenbeck?
 
 Depending on the sampling method, there could also be additional hyperparameters like the number of iterations for CEM.
 
-Finally, because I want to compare SampleDQN to SAC/TD3, I will also add the number of critics as an hyperparameter.
+Finally, because I want to compare SampleDQN to SAC/TD3, I will also add the number of critics as a hyperparameter.
 For reference, the "twin" critics introduced in TD3 are meant to reduce the overestimation bias of the $Q$-value by taking the minimum over two different $Q$-networks: `next_q_values = th.min(target_q1, target_q2)`.
 
 <video controls poster="./img/QOverestimation.jpg" src="./img/QOverestimation.mp4">
@@ -293,29 +293,29 @@ MuJoCo for a start, maybe Newton/IsaacLab/MJLab later
 
 is it powerful enough to find the max?
 yes!
-actually it can be to powerful...
-like TD3 need a mechanism to avoid overfitting to the small bumps of the target $Q$-value: more $Q$ networks!
+actually it can be too powerful...
+like TD3, it needs a mechanism to avoid overfitting to the small bumps in the target $Q$-value: multiple $Q$-networks!
 (not too costly)
 
 ## Is it slow?
 
 <!--Note: gif "baby driver" was he slow?-->
-If implemented with Jax (took some iterations, without coding agent), it's actually (and suprisingly) competitive (given some optimizations).
+If implemented with Jax (took some iterations, without a coding agent), it's actually (and surprisingly) competitive (given some optimizations).
 
 ## Does it scale?
 
 enough so far (quadruped, ant, humanoid robot, that's already enough for most applications).
-Maybe not to massive sim, need to see...
+Maybe not for massive simulations, need to see...
 
 ## Is it good?
 
 On par with SAC/TD3! (at least on MuJoCo)
-but that's already surpising
+but that's already surprising
 
 
 ## What's next?
 
-Hybrid algorithms (already a bit studied?), learned an actor to make algorithm faster (cheaper than backpropagating through $Q$-value), exploit the multi-modality (multiple strategies?)?
+Hybrid algorithms (already a bit studied?), learned an actor to make the algorithm faster (cheaper than backpropagating through $Q$-value), exploit the multimodality (multiple strategies?)?
 
 
 ## Citation
@@ -342,12 +342,12 @@ All the graphics were made using [excalidraw](https://excalidraw.com/), [manimgx
 
 ## Appendix: Reporting Optimization Cost (Martha White)
 
-detail what are the hyperparameters
+detail what the hyperparameters are
 - number of sampled actions (exploration/gradient update)
 - number of $Q$-values
 - batch size
 - learning rate
-- polyak coeff
+- Polyak coefficient
 - action noise
 - NoisyCEM params
 
@@ -421,7 +421,7 @@ def find_best_actions_cem(
     return jnp.clip(best_actions, -1.0, 1.0)
 ```
 
-Using the just-in-time (JIT) compiler together with a single forward pass (using the repeated action trick: `repeated_obs = jnp.repeat(jnp.expand_dims(observations, axis=1), n_sampled_actions, axis=1)`) makes it several order of magnitude faster than the naive CEM implementation.
+Using the just-in-time (JIT) compiler together with a single forward pass (using the repeated action trick: `repeated_obs = jnp.repeat(jnp.expand_dims(observations, axis=1), n_sampled_actions, axis=1)`) makes it several orders of magnitude faster than the naive CEM implementation.
 
 As a first intuition about the gap, the same CEM algorithm was benchmarked on a simple 16-dimensional test function (10,000 candidates per iteration, 30 iterations, i.e. 300,000 objective evaluations):
 
@@ -437,7 +437,7 @@ As a first intuition about the gap, the same CEM algorithm was benchmarked on a 
 [^n-word]: And it would have been rejected for "lack of novelty" despite the insights it could provide.
 [^sbx]: Well now, you have an implementation in [SBX](https://github.com/araffin/sbx)
 [^litterature]: if you know any prior study that fills that gap, feel free to reach out!
-[^offlineRL]: As mentioned in the updated slide (2026) of Levine's course, this is a technique often used in offline RL, but understudied in oneline RL:
+[^offlineRL]: As mentioned in the updated slides (2026) of Levine's course, this is a technique often used in offline RL, but understudied in online RL:
 <a href="https://youtu.be/lQaVa53pS-Q?si=oKfJxm3F42EbSr7W&t=4283">
   <img style="box-shadow: 0 10px 16px 0 rgba(0,0,0,0.2),0 6px 20px 0 rgba(0,0,0,0.19);" src="./img/cs_185_4.png"/>
 </a>
