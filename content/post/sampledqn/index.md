@@ -33,7 +33,7 @@ But, as many resources, including Sergey Levine's tutorial (see below), nothing 
   <img style="box-shadow: 0 10px 16px 0 rgba(0,0,0,0.2),0 6px 20px 0 rgba(0,0,0,0.19);" src="./img/cs_185_2.png"/>
 </a>
 <p style="font-size: 14pt; text-align:center;">Screenshot from
-  Sergey Levine 2018 lecture (CS 185/285 Deep Reinforcement Learning, Decision Making, and Control),
+  Sergey Levine 2018 lecture (CS 185/285 Deep Reinforcement Learning, Decision Making, and Control)
 </p>
 
 <!--screenshot from sergey levine lecture
@@ -68,25 +68,31 @@ First, let's review DQN's internals, and see how to extend them to continuous ac
 
 We are interested in two main components:
 1. The exploration mechanism: how to select actions during exploraiton to collect new data?
-2. The update mechanism: how to find the maximum of the $Q$-network to perform the gradient update? (the TD backup $Q^{i+1}(s_t, a_t) = r_t + max_{a'} Q^{i}(s_{t+1}, a')$)
+2. The update mechanism: how to find the maximum of the $Q$-network to perform the gradient update? (the TD backup $Q^{i+1}(s_t, a_t) = r_t + \gamma \cdot max_{a'} Q^{i}(s_{t+1}, a')$)
 
 ### $Q$-network
 
 <img style="width:100%" src="../rl102/img/target_net.svg"/>
+<p style="font-size: 14pt; text-align:center;">
+  DQN $Q$-network and target network.
+</p>
 
 
 The first thing to change is the $Q$-network itself.
 Instead of having only one input ``q_net(state)`` and outputting all possible actions (`q_value = q_net(state)[0]` for the first action for instance), it should now take directly the continuous action that is evaluated as input: ``q_value = q_net(state, action)``:
 
 <img style="width:60%" src="./img/q_net_sac.svg"/>
-
+<p style="font-size: 14pt; text-align:center;">
+  $Q$-network for continuous actions (ex: used in the SAC algorithm)
+</p>
 
 ### Exploration
 
 <img style="width:60%" src="../rl102/img/epsilon_greedy.svg"/>
 
 
-During exploration, [DQN](https://github.com/araffin/rlss23-dqn-tutorial) follow an $\epsilon$-greedy exploration that looks like that:
+During exploration, [DQN](https://github.com/araffin/rlss23-dqn-tutorial) follow an $\epsilon$-greedy exploration strategy.
+It selects the action with the highest $Q$-value most of the time or sample a random action with probability $\epsilon$:
 
 ```python
 def select_action(observation, ...) -> int:
@@ -102,7 +108,7 @@ def select_action(observation, ...) -> int:
   return action
 ```
 
-To make it work with continuous action, we can at first sample actions randomly and keep the one with the highest $Q$-value:
+To make it work with continuous actions, we can at first sample actions randomly and keep the one with the highest $Q$-value:
 
 ```python
 def find_best_action(observation, ...) -> np.ndarray:
@@ -122,15 +128,15 @@ def find_best_action(observation, ...) -> np.ndarray:
 
 Note: the current algorithm is very simple but also very inneficient! I'll show later (or in the appendix) how to have an optimized version of it using Jax and vectorization.
 
-You can below an animation of this approximation. As the number of sample action grows ($N \to \infty$), it gets closer and closer to the true maximum:
+You can see below an animation of this approximation. As the number of sampled actions grows ($N \to \infty$), the approximation $\hat{q}_\text{max}$ gets closer and closer to the true maximum:
 
 <video style="min-height: 500px" poster="./img/mpv-shot0005.jpg" controls src="./img/SampleDQN_uniform_sampling.mp4">
 </video>
-<p style="font-size: 14pt; text-align:center;">Illustration of Uniform sampling to approximate the maximum of $Q_\theta(s, a)$ ($q_\text{max}$)
+<p style="font-size: 14pt; text-align:center;">Illustration of Uniform sampling to approximate the maximum $q_\text{max}$ of $Q_\theta(s, a)$
 </p>
 
 
-Optionally, and similar to what DDPG/TD3 are using, we can add some noise to this selected action to improve exploration (OU noise/Gaussian noise): 
+Optionally, and similar to what DDPG/TD3 are using, we can add some noise to this selected action to improve exploration (OU noise/Gaussian noise):
 ```python
 def select_action(observation, ...) -> np.ndarray:
   # Find the action that maximizes qf(obs, action)
@@ -142,7 +148,7 @@ def select_action(observation, ...) -> np.ndarray:
   return np.clip(best_action + noise, action_low, action_high)
 ```
 
-This is used when collecting data:
+The `select_action()` method is used when collecting data and filling the replay buffer:
 
 ```python
 def collect_data(...) -> None:
@@ -162,7 +168,11 @@ def collect_data(...) -> None:
 
 ### Gradient Update
 
-same same but with target net, can re-use the `find_best_q_value()` from before.
+<!--same same but with target net, can re-use the `find_best_q_value()` from before.-->
+
+As a reminder, here is DQN gradient update step.
+After sampling from the replay buffer a minibatch, we compute the next best $Q$-value using the target network, create the TD-0 target ($r_t + \gamma \cdot max_{a'} Q_{\text{target}}(s_{t+1}, a')$) and finally compute the regression loss:
+
 
 ```python
 def gradient_step(...) -> None:
@@ -187,7 +197,7 @@ def gradient_step(...) -> None:
   ...
 ```
 
-With SampleDQN:
+<!--With SampleDQN:
 
 ```python
 def gradient_step(...) -> None:
@@ -208,22 +218,64 @@ def gradient_step(...) -> None:
   # Compute regression loss
   loss = ((current_q_values - target_q_values)**2).mean()
   ...
+```-->
+
+To adapt DQN's gradient update for SampleDQN, the process is similar to what we did for the exploration part.
+We replace the maximum over the actions by a `find_best_q_value()` (or equivalent `find_best_action()`) and use it on the target $Q$-network this time.
+
+Here's the diff between the two `gradient_step` implementations, highlighting what changes from DQN to SampleDQN:
+
+```diff
+ def gradient_step(...) -> None:
+   ...
+   # Sample a minibatch from the replay buffer
+   replay_data = replay_buffer.sample(batch_size)
+   with th.no_grad():
+       # Compute the next Q-values using the target network
+-      # Follow greedy policy: use the one with the highest value
+-      next_q_values = q_net_target(replay_data.next_observations)
+-      next_q_values, _ = next_q_values.max(dim=1)
++      # Find the next target q-value with the highest value (max q(s_{t+1}, a'))
++      next_best_actions = find_best_action(replay_data.next_observations, q_net_target, ...)
++      next_q_values = q_net_target(replay_data.next_observations, next_best_actions)
+       # 1-step TD target
+       should_bootstrap = (1 - replay_data.terminateds)
+       target_q_values = replay_data.rewards + should_bootstrap  * gamma * next_q_values
+   
+   # Get current Q-values estimates
+-  current_q_values = q_net(replay_data.observations)
+-  # Retrieve the q-values for the actions from the replay buffer
+-  current_q_values = th.gather(current_q_values, dim=1, index=replay_data.actions.long())
++  current_q_values = q_net(replay_data.observations, replay_data.actions)
+   # Compute regression loss
+   loss = ((current_q_values - target_q_values)**2).mean()
+   ...
 ```
 
 Note: `find_best_action(...)` and computing `next_q_values` can be combined in a single `find_max_target_q(...)` step for efficiency
 
-<!--TODO: maybe display diff? add a toggle to display diff?-->
+And... that's all is needed to extend DQN to continuous actions.
 
-## Design choices
+## Hyperparameters
 
-How does it look like?
-what do we need to change from DQN? (give code diff/algo diff)
-- sampling function during exploration
-- how many candidates to sample during exploration/update
-- $Q$-value now takes $a$ as input instead of output
-- train function, need to find the max of the target (we keep the target at first)
-- to compare to SAC/TD3, we can re-use the cheap twin $Q$-value trick to reduce overestimation
-- what do we use to select best action during exploration/gradient update assymetric?
+The main new hyperparameters/design choices introduces by this extension are:
+- What sampling function to use during exploration/gradient update: uniform sampling, cross-entropy method, ...?
+- How many candidates to sample during exploration/update? The more we sample, the closer to the true maximum but also the slower the runtime.
+- What type of action noise and its magnitude: Gaussian, Ornstein–Uhlenbeck?
+
+Depending on the sampling method, there could also be additional hyperparameters like the number of iterations for CEM.
+
+Finally, because I want to compare SampleDQN to SAC/TD3, I will also add the number of critics as an hyperparameter.
+For reference, the "twin" critics introduced in TD3 are meant to reduce the overestimation bias of the $Q$-value by taking the minimum over two different $Q$-networks: `next_q_values = th.min(target_q1, target_q2)`.
+
+<video controls poster="./img/QOverestimation.jpg" src="./img/QOverestimation.mp4">
+</video>
+<p style="font-size: 14pt; text-align:center;">
+  An animation of the overestimation and extrapolation error and how TD3 tries to reduce it.
+</p>
+
+Because it is both simple and has been shown to have a great impact on performance (it is currently used by all successors of SAC/TD3), I included it in my SampleDQN implementation.
+
 
 ## Benchmark
 
