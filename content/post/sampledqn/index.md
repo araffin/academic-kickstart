@@ -252,7 +252,7 @@ Here's the diff between the two `gradient_step` implementations, highlighting wh
      ...
 ```
 
-Note: `find_best_action(...)` and computing `next_q_values` can be combined in a single `find_max_target_q(...)` step for efficiency.
+Note: `find_best_action(...)` and computing `next_q_values` can be combined in a single `find_max_target_q(...)` step for efficiency (see appendix).
 
 And... that's all that is needed to extend DQN to continuous actions.
 
@@ -276,7 +276,7 @@ For reference, the "twin" critics introduced in TD3 are meant to reduce the over
 
 Because it is both simple and has been shown to have a great impact on performance (it is currently used by SAC/TD3 and their successors), I included it in my SampleDQN implementation.
 
-## Noisy Cross Entropy Method (CEM)
+## (Noisy) Cross Entropy Method (CEM)
 
 <video poster="./img/mpv-shot0001.jpg" style="min-height: 500px" controls src="./img/SampleDQN_cem_sampling.mp4">
 </video>
@@ -351,7 +351,41 @@ detail what the hyperparameters are
 - action noise
 - NoisyCEM params
 
-## Appendix: Vectorizing the Search
+### Appendix: Vectorizing Uniform Sampling
+
+The naive `find_best_action()` evaluates the candidates one at a time: $N$ Python loop iterations, $N$ calls to the $Q$-network.
+Even with a small network, this is slow.
+
+The trick is to vectorize the search: sample all candidates at once and evaluate them in a single batched forward pass:
+
+```python
+def find_best_action(observation, ...) -> np.ndarray:
+  # Sample all the candidates at once (uniform distribution)
+  # shape: (n_candidates, action_dim)
+  candidates = sample_uniform(action_low, action_high, size=(n_candidates, action_dim))
+  # Build the (observation, action) input for every candidate
+  # shape: (n_candidates, observation_dim + action_dim)
+  inputs = th.cat((observation.expand(n_candidates, -1), candidates), dim=1)
+  # Evaluate all the candidates in a single batched forward pass
+  # shape: (n_candidates,)
+  q_values = q_net(inputs).squeeze(dim=-1)
+  # Keep only the action that maximizes the q-value fn
+  # shape: (action_dim,)
+  return candidates[q_values.argmax()]
+```
+
+Same candidates, same best action, but one batched forward pass instead of $N$ small ones.
+Here is how much it helps (10,000 candidates per search, 10 runs):
+
+| $Q$-value function | naive (one at a time) | vectorized (batched) |
+|---|---|---|
+| simple math function | 0.0344 s ± 0.0012 | **0.0024 s ± 0.0005** (~14×) |
+| small $Q$-network (32 → 64 → 64 → 1) | 0.2420 s ± 0.0054 | **0.0037 s ± 0.0024** (~66×) |
+
+The more expensive a single $Q$-value evaluation is, the larger the gain.
+The fast CEM implementation in the appendix uses the same trick.
+
+## Appendix: Vectorizing CEM
 
 The fast implementation of CEM in Jax looks like this:
 
