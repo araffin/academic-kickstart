@@ -276,6 +276,12 @@ For reference, the "twin" critics introduced in TD3 are meant to reduce the over
 
 Because it is both simple and has been shown to have a great impact on performance (it is currently used by all successors of SAC/TD3), I included it in my SampleDQN implementation.
 
+## Noisy Cross Entropy Method (CEM)
+
+<video poster="./img/mpv-shot0001.jpg" style="min-height: 500px" controls src="./img/SampleDQN_cem_sampling.mp4">
+</video>
+<p style="font-size: 14pt; text-align:center;">Illustration of Cross Entropy Method (CEM) to approximate the maximum of $Q_\theta(s, a)$ ($q_\text{max}$)
+</p>
 
 ## Benchmark
 
@@ -306,26 +312,6 @@ Maybe not to massive sim, need to see...
 On par with SAC/TD3! (at least on MuJoCo)
 but that's already surpising
 
-## First Iteration: Uniform Sampling
-
-## Second Iteration: Noisy Cross Entropy Method (CEM)
-
-<video poster="./img/mpv-shot0001.jpg" style="min-height: 500px" controls src="./img/SampleDQN_cem_sampling.mp4">
-</video>
-<p style="font-size: 14pt; text-align:center;">Illustration of Cross Entropy Method (CEM) to approximate the maximum of $Q_\theta(s, a)$ ($q_\text{max}$)
-</p>
-
-
-## Reporting Optimization Cost (Martha White)
-
-detail what are the hyperparameters
-- number of sampled actions (exploration/gradient update)
-- number of $Q$-values
-- batch size
-- learning rate
-- polyak coeff
-- action noise
-- NoisyCEM params
 
 ## What's next?
 
@@ -353,6 +339,96 @@ All the graphics were made using [excalidraw](https://excalidraw.com/), [manimgx
 
 
 ### Did you find this post helpful? Consider sharing it 🙌
+
+## Appendix: Reporting Optimization Cost (Martha White)
+
+detail what are the hyperparameters
+- number of sampled actions (exploration/gradient update)
+- number of $Q$-values
+- batch size
+- learning rate
+- polyak coeff
+- action noise
+- NoisyCEM params
+
+## Appendix: Vectorizing the Search
+
+The fast implementation of CEM in Jax looks like this:
+
+```python
+import jax
+import jax.numpy as jnp
+
+@partial(jax.jit, static_argnames=["n_sampled_actions", "action_dim", "n_top", "n_iterations"])
+def find_best_actions_cem(
+    qf_state,
+    observations,
+    key,
+    n_sampled_actions: int,
+    action_dim: int,
+    n_top: int,
+    n_iterations: int,
+    initial_variance: float,
+):
+    """
+    Cross Entropy Method (CEM)
+    """
+    best_actions = jnp.zeros((observations.shape[0], action_dim))
+    best_actions_cov = jnp.ones_like(best_actions) * initial_variance
+
+    carry = {
+        "best_actions": best_actions,
+        "best_actions_cov": best_actions_cov,
+        "key": key,
+    }
+
+    def one_update(i: int, carry: dict[str, Any]) -> dict[str, Any]:
+        key, new_key = jax.random.split(carry["key"], 2)
+        # Sample from a Gaussian dist with mean=0.0, std=1.0
+        deltas = jax.random.normal(key, shape=(observations.shape[0], n_sampled_actions, action_dim))
+        # Scale by std
+        noise = deltas * jnp.expand_dims(jnp.sqrt(carry["best_actions_cov"]), axis=1)
+        # Shift by the mean of the previous best actions
+        actions = jnp.expand_dims(carry["best_actions"], axis=1) + noise
+        # Repeat observations to compute all values in a single forward pass
+        repeated_obs = jnp.repeat(jnp.expand_dims(observations, axis=1), n_sampled_actions, axis=1)
+        # Shape is (n_critics, batch_size, n_repeated_actions, 1)
+        qf_values = qf_state.apply_fn(
+            qf_state.params,
+            repeated_obs,
+            jnp.clip(actions, -1.0, 1.0),
+        )
+        # Twin network: take the min between q-networks
+        qf_values = jnp.min(qf_values, axis=0)
+
+        # Keep only the top performing candidates for update
+        # Shape is (batch_size, n_top, 1)
+        actions_indices = jnp.argsort(qf_values, axis=1, descending=True)[:, :n_top, :]
+        # Shape (batch_size, n_top, action_dim)
+        best_actions = jnp.take_along_axis(actions, actions_indices, axis=1)
+
+        # Update centroid: barycenter of the best candidates
+        return {
+            "best_actions": best_actions.mean(axis=1),
+            "best_actions_cov": best_actions.var(axis=1),
+            "key": new_key,
+        }
+
+    update_carry = jax.lax.fori_loop(0, n_iterations, one_update, carry)
+    best_actions = update_carry["best_actions"]
+
+    # shape (batch_size, action_dim)
+    return jnp.clip(best_actions, -1.0, 1.0)
+```
+
+Using the just-in-time (JIT) compiler together with a single forward pass (using the repeated action trick: `repeated_obs = jnp.repeat(jnp.expand_dims(observations, axis=1), n_sampled_actions, axis=1)`) makes it several order of magnitude faster than the naive CEM implementation.
+
+As a first intuition about the gap, the same CEM algorithm was benchmarked on a simple 16-dimensional test function (10,000 candidates per iteration, 30 iterations, i.e. 300,000 objective evaluations):
+
+| | naive (NumPy, one candidate at a time) | optimized (JAX, jit + vmap) |
+|---|---|---|
+| CEM loop (10 runs) | 1.805 s ± 0.019 s | **0.086 s ± 0.015 s** (~21×) |
+
 
 ## Footnotes
 

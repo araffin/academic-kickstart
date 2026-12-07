@@ -6,7 +6,7 @@ evaluates the objective one candidate at a time (NumPy, no vectorization).
 
 The test problem is an anisotropic quadratic bowl:
 
-    f(x) = -sum_i (w_i * (x_i - c_i)) ** 2,   x in [-5, 5] ** dim
+    f(x) = -sum_i (w_i * (x_i - c_i)) ** 2
 
 with a global maximum of 0.0 at x = c. The companion script
 ``cem_jax.py`` solves the *same* problem with the *same* CEM
@@ -16,11 +16,6 @@ vectorized call, so both scripts can be compared fairly.
 How to run (from the ``jax`` conda env)::
 
     python cem_naive.py
-
-More rigorous timing statistics with hyperfine (no JIT to worry about
-here, the whole process is the benchmark)::
-
-    hyperfine --min-runs 5 'python cem_naive.py'
 """
 
 import time
@@ -29,8 +24,6 @@ import numpy as np
 
 # Problem definition (keep in sync with cem_jax.py)
 DIM = 16
-ACTION_LOW = -5.0
-ACTION_HIGH = 5.0
 CENTER = np.linspace(0.5, -0.5, DIM)
 WEIGHTS = np.linspace(1.0, 4.0, DIM)
 
@@ -41,7 +34,7 @@ ELITE_RATIO = 0.1
 INITIAL_STD = 5.0
 MIN_STD = 1e-3
 SEED = 0
-N_BENCH_RUNS = 5
+N_BENCH_RUNS = 10
 
 
 def objective(x: np.ndarray) -> float:
@@ -70,7 +63,6 @@ def run_cem_once(rng: np.random.Generator) -> tuple[float, float]:
         candidates = np.empty((N_CANDIDATES, DIM))
         for i in range(N_CANDIDATES):
             candidate = rng.normal(mu, sigma)
-            candidate = np.clip(candidate, ACTION_LOW, ACTION_HIGH)
             candidates[i] = candidate
             values[i] = objective(candidate)
 
@@ -97,10 +89,7 @@ def main() -> None:
 
     total_evals = N_CANDIDATES * N_ITERATIONS
     print("Naive CEM benchmark (Python loop, one candidate at a time)")
-    print(
-        f"problem       : anisotropic quadratic bowl, dim={DIM}, "
-        f"box [{ACTION_LOW}, {ACTION_HIGH}], max 0.0 at c"
-    )
+    print(f"problem       : anisotropic quadratic bowl, dim={DIM}, max 0.0 at c")
     print(
         f"cem settings  : {N_CANDIDATES} candidates/iter, {N_ITERATIONS} iters, "
         f"{ELITE_RATIO:.0%} elite, seed={SEED}"

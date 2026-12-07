@@ -9,17 +9,15 @@ sampling distribution.
 
 JIT compilation is a one-off cost paid on the *first* call to the
 compiled step. It is measured and reported separately, never mixed
-into the steady-state timing below. To keep JIT out of repeated runs
-(e.g. under ``hyperfine``), this script enables JAX's persistent
-compilation cache next to the script: the first run fills the cache
-(and reports the true compilation time), later runs only load the
-cached binaries.
+into the steady-state timing below. To keep JIT out of repeated
+runs, this script enables JAX's persistent compilation cache next to
+the script: the first run fills the cache (and reports the true
+compilation time), later runs only load the cached binaries.
 
 How to run (from the ``jax`` conda env)::
 
     python cem_jax.py                       # 1st run: fills the compile cache
     python cem_jax.py                       # later runs: steady state
-    hyperfine --min-runs 10 'python cem_jax.py'
 """
 
 import time
@@ -38,8 +36,6 @@ compilation_cache.set_cache_dir(str(Path(__file__).parent / "jax_compile_cache")
 
 # Problem definition (keep in sync with cem_naive.py)
 DIM = 16
-ACTION_LOW = -5.0
-ACTION_HIGH = 5.0
 CENTER = jnp.linspace(0.5, -0.5, DIM)
 WEIGHTS = jnp.linspace(1.0, 4.0, DIM)
 
@@ -50,7 +46,7 @@ ELITE_RATIO = 0.1
 INITIAL_STD = 5.0
 MIN_STD = 1e-3
 SEED = 0
-N_BENCH_RUNS = 5
+N_BENCH_RUNS = 10
 N_ELITES = max(1, int(N_CANDIDATES * ELITE_RATIO))
 
 # (new mu, new sigma, best value of the iteration, best action of the iteration)
@@ -77,7 +73,6 @@ def cem_step(mu: jax.Array, sigma: jax.Array, key: jax.Array) -> CemStepResult:
     """
     _, sample_key = jax.random.split(key)
     candidates = mu + sigma * jax.random.normal(sample_key, (N_CANDIDATES, DIM))
-    candidates = jnp.clip(candidates, ACTION_LOW, ACTION_HIGH)
     values = jax.vmap(objective)(candidates)
     top_values, top_indices = jax.lax.top_k(values, N_ELITES)
     elites = candidates[top_indices]
@@ -115,10 +110,7 @@ def main() -> None:
 
     total_evals = N_CANDIDATES * N_ITERATIONS
     print("JAX CEM benchmark (jit + vmap, batched over candidates)")
-    print(
-        f"problem       : anisotropic quadratic bowl, dim={DIM}, "
-        f"box [{ACTION_LOW}, {ACTION_HIGH}], max 0.0 at c"
-    )
+    print(f"problem       : anisotropic quadratic bowl, dim={DIM}, max 0.0 at c")
     print(
         f"cem settings  : {N_CANDIDATES} candidates/iter, {N_ITERATIONS} iters, "
         f"{ELITE_RATIO:.0%} elite, seed={SEED}"
