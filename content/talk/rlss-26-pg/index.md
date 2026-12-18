@@ -27,7 +27,7 @@ featured: false
 # url_project: https://araffin.github.io/post/rl102/
 url_slides: slides/rlss26-bbo-pg/
 url_code: https://github.com/araffin/rlss26-pg-tutorial
-
+url_video: https://youtu.be/hG-ZehKSJBY
 
 #image:
 #  caption: 'Image credit: [**Unsplash**](https://unsplash.com/photos/bzdhc5b3Bxs)'
