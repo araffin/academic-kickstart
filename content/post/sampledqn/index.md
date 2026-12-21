@@ -259,7 +259,7 @@ And... that's all that is needed to extend DQN to continuous actions.
 ## Hyperparameters
 
 The main new hyperparameters/design choices introduced by this extension are:
-- What sampling function to use during exploration/gradient update: uniform sampling, cross-entropy method, ...?
+- What sampling function to use during exploration/gradient update: uniform sampling, cross-entropy method (CEM), ...?
 - How many candidates to sample during exploration/update? The more we sample, the closer to the true maximum but also the slower the runtime.
 - What type of action noise and its magnitude: Gaussian, Ornstein–Uhlenbeck?
 
@@ -276,20 +276,63 @@ For reference, the "twin" critics introduced in TD3 are meant to reduce the over
 
 Because it is both simple and has been shown to have a great impact on performance (it is currently used by SAC/TD3 and their successors), I included it in my SampleDQN implementation.
 
+<!--TODO: explain how the hyperparameters were optimized-->
+
 ## (Noisy) Cross Entropy Method (CEM)
+
+As I mentioned it earlier, the Cross Entropy Method (CEM) is a more advanced algorithm to sample the $Q$-value function and find the action that maximizes it.
+Instead of sampling uniformly, CEM adapts a Gaussian distribution over time.
+This distribution represents the current belief where is the maximum.
+
+In the context of this blog post, CEM is another method to sample the $Q$-value to find the best action.
+It can be interchanged with uniform (random) sampling.
+
+<!--In the first iteration, the variance of this underlying Gaussian is usually large (with respect to the search space), and the more confident CEM gets, the smaller the variance.-->
+
+You can find below an illustration of CEM:
 
 <video poster="./img/mpv-shot0001.jpg" style="min-height: 500px" controls src="./img/SampleDQN_cem_sampling.mp4">
 </video>
 <p style="font-size: 14pt; text-align:center;">Illustration of Cross Entropy Method (CEM) to approximate the maximum of $Q_\theta(s, a)$ ($q_\text{max}$)
 </p>
 
+CEM algorithm is simple but effective.
+For each iteration:
+1. It samples $n$ candidates according to its current Gaussian distribution (in the video $n=25$)
+2. After evaluating the candidates, CEM keeps the top $m$ candidates to compute the new sampling distribution (in the video $m=8$)
+
+<!--TODO add citation to noisy CEM paper-->
+To avoid a premature collapse of the variance (and therefore an early convergence), it is common to add a bit of noise to the variance and reduce it over the iterations.
+
+Now that we have the base, let's see how SampleDQN compares to SAC and TD3 on continuous control benchmarks.
+
+<!--Sign of life on the pendulum-->
+
 ## Benchmark
 
-MuJoCo for a start, maybe Newton/IsaacLab/MJLab later
+<!--MuJoCo for a start, maybe Newton/IsaacLab/MJLab later-->
+To make it easier to compare to published results, I will focus here on the MuJoCo locomotion benchmark.
+
+<!--TODO: small description + video of the 5 tasks (+ humanoid?)-->
+
 
 ## Testing the Assumptions
 
+After running hyperparameter optimization to have a working algorithm, we can have a look at the results and test our hypothesis.
+
 ### What maximum does it find?
+
+First, we can compare the best action found by sampling to the best action selected by a trained actor network.
+For that, I trained a SAC agent and then compared the greedy action found by the actor network and sampling.
+I also compared the $Q$-value of those actions.
+You can find below a small excerpt:
+<!--TODO: Q-value image ant re-run-->
+
+Looking at the result, the sampling approach find action with higher $Q$-values than the ones selected by the actor (even in the case of uniform sampling?).
+In fact, it the search can be too powerful and overfit the $Q$-value function (it will find the small "bumps" in the target $Q$-value), similar to what DDPG suffers highlighted in the TD3 paper.
+
+The good news is that there exists an easy solution: increasing the ensemble size (and taking the min) to reduce over-estimation.
+Another solution is to reduce the search power of the sampling methods during training: we can limit the number of candidates or limit the number of iterations (in the case of CEM).
 
 is it powerful enough to find the max?
 yes!
@@ -299,15 +342,29 @@ like TD3, it needs a mechanism to avoid overfitting to the small bumps in the ta
 
 ## Is it slow?
 
+Now, let's look at the runtime.
 <!--Note: gif "baby driver" was he slow?-->
+
+With the fast Jax implementation and tuned hyperparameters (see appendix for vectorizing search), SampleDQN is not slow.
+In fact, its runtime is in the same order of magnitude as the one of SAC.
+
 If implemented with Jax (took some iterations, without a coding agent), it's actually (and surprisingly) competitive (given some optimizations).
 
 ## Does it scale?
+
+Can it handle more dimensions?
 
 enough so far (quadruped, ant, humanoid robot, that's already enough for most applications).
 Maybe not for massive simulations, need to see...
 
 ## Is it good?
+
+Last but not least, we can now have a look at the performance.
+<!--TODO: add combining learning curve-->
+
+This was very suprising to me.
+The performance is on-par with SAC/TD3.
+So despite being simple, SampleDQN yields promising results (given correct hyperparameters and optimization).
 
 On par with SAC/TD3! (at least on MuJoCo)
 but that's already surprising
