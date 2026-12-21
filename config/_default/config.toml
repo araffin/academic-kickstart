@@ -65,14 +65,8 @@ pagerSize = 10
 
 [imaging]
   resampleFilter = "lanczos"
+  quality = 90
   anchor = "smart"  # Anchor for cropping. Options include Smart and Center.
-  # The global `quality` key was deprecated in Hugo v0.163.0; set quality per format instead.
-  [imaging.jpeg]
-    quality = 90
-  [imaging.webp]
-    quality = 90
-  [imaging.avif]
-    quality = 90
 
 # Taxonomies.
 [taxonomies]
